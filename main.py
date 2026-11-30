@@ -415,13 +415,15 @@ def fetch_qdii_nasdaq_funds(cache_file='qdii_cache.json'):
             cached_fee_info = (old_cache[code]['op_fee'].replace('/年', ''), '-', '-', '-')
         op_total, m_fee, c_fee, s_fee = fetch_fund_fees(code, cached_fee_info)
 
-        # 记录最近3日内新发布的公告
+        # 记录最近3日内新发布的公告 (含官方PDF直链)
         recent_notices = []
         three_days_ago = (get_beijing_time() - timedelta(days=3)).strftime('%Y-%m-%d')
         for n in notices:
             p_date = n.get('PUBLISHDATEDesc', '')
             if p_date >= three_days_ago:
-                recent_notices.append(f"{p_date} {n['TITLE']}")
+                ann_id = n.get('ID', '')
+                pdf_url = f"https://pdf.dfcfw.com/pdf/H2_{ann_id}_1.pdf" if ann_id else ''
+                recent_notices.append((f"{p_date} {n['TITLE']}", pdf_url))
 
         return {
             'code': code,
@@ -488,14 +490,17 @@ def build_qdii_report(results, today=None, cache_file='qdii_cache.json'):
             if old.get('op_fee') != r['op_fee']:
                 changes.append(f"• <b>{c_name}({code})</b>: 运营费变更为 <code>{r['op_fee']}</code>")
 
-    # 汇总近2日最新公告
+    # 汇总近3日最新公告 (带PDF直链)
     ann_highlights = []
     seen_ann = set()
     for r in results:
-        for ann in r.get('recent_notices', []):
-            if ann not in seen_ann:
-                seen_ann.add(ann)
-                ann_highlights.append(f"📢 <b>{r['clean_name']}</b>: {ann}")
+        for ann_item in r.get('recent_notices', []):
+            ann_text, ann_url = ann_item if isinstance(ann_item, tuple) else (str(ann_item), '')
+            if ann_text not in seen_ann:
+                seen_ann.add(ann_text)
+                safe_text = html.escape(ann_text, quote=False)
+                link_part = f" <a href='{html.escape(ann_url, quote=True)}'>[公告PDF]</a>" if ann_url else ""
+                ann_highlights.append(f"📢 <b>{r['clean_name']}</b>: {safe_text}{link_part}")
 
     # 保存今日快照
     new_cache = {
@@ -581,18 +586,18 @@ def build_qdii_report(results, today=None, cache_file='qdii_cache.json'):
 
 GLOBAL_INDICES_SPEC = [
     # (显示简称, 行情源, 代码, 蛋卷估值代码, Yahoo参考ETF代码)
-    ('纳指100', 'us_sina', '.NDX', 'NDX', 'QQQ'),
-    ('标普500', 'us_sina', '.INX', 'SP500', 'SPY'),
-    ('道琼斯', 'us_sina', '.DJI', None, 'DIA'),
-    ('德国DAX', 'em_global', '德国DAX30', 'GDAXI', 'EWG'),
-    ('英国富时', 'em_global', '英国富时100', None, 'EWU'),
-    ('法国CAC', 'em_global', '法国CAC40', None, 'EWQ'),
-    ('欧洲50', 'em_global', '欧洲斯托克50', None, 'FEZ'),
-    ('日经225', 'em_global', '日经225', None, 'EWJ'),
-    ('印度孟买', 'em_global', '印度孟买SENSEX', '935600', 'INDA'),
-    ('韩国综合', 'em_global', '韩国KOSPI', None, 'EWY'),
-    ('恒生指数', 'em_global', '恒生指数', 'HKHSI', None),
-    ('沪深300', 'em_global', '沪深300', 'SH000300', None),
+    ('纳指100', 'yahoo', '^NDX', 'NDX', 'QQQ'),
+    ('标普500', 'yahoo', '^GSPC', 'SP500', 'SPY'),
+    ('道琼斯', 'yahoo', '^DJI', None, 'DIA'),
+    ('德国DAX', 'yahoo', '^GDAXI', 'GDAXI', 'EWG'),
+    ('英国富时', 'yahoo', '^FTSE', None, 'EWU'),
+    ('法国CAC', 'yahoo', '^FCHI', None, 'EWQ'),
+    ('欧洲50', 'yahoo', '^STOXX50E', None, 'FEZ'),
+    ('日经225', 'yahoo', '^N225', None, 'EWJ'),
+    ('印度孟买', 'yahoo', '^BSESN', '935600', 'INDA'),
+    ('韩国综合', 'yahoo', '^KS11', None, 'EWY'),
+    ('恒生指数', 'yahoo', '^HSI', 'HKHSI', None),
+    ('沪深300', 'zh_sina', 'sh000300', 'SH000300', None),
 ]
 
 def fetch_danjuan_valuations():
@@ -690,6 +695,23 @@ def get_global_status_emoji(pe_pct=None, pos_5y=None):
         return '🔴'
     return '🟡'
 
+def fetch_yahoo_index_history(symbol):
+    """通过 Yahoo Finance v8 日线接口获取全球指数最新点位、日涨跌幅及近5年历史收盘序列 (避开东财云端IP限流)"""
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{requests.utils.quote(symbol, safe='')}?range=5y&interval=1d"
+    res = requests.get(url, headers={'User-Agent': HEADERS['User-Agent']}, timeout=10).json()
+    chart = res['chart']['result'][0]
+    raw_closes = chart['indicators']['quote'][0]['close']
+    closes = [float(c) for c in raw_closes if c is not None]
+    if len(closes) < 2:
+        raise ValueError(f"Yahoo 返回 {symbol} 有效收盘数据不足")
+    price = closes[-1]
+    prev = closes[-2]
+    chg = (price - prev) / prev * 100
+    pos_5y = calc_pos_5y(pd.Series(closes))
+    ts_list = chart.get('timestamp') or []
+    trade_date = datetime.fromtimestamp(ts_list[-1], tz=BEIJING_TZ).strftime('%Y-%m-%d') if ts_list else ''
+    return price, chg, pos_5y, trade_date
+
 def generate_global_valuation_report(today):
     """生成独立报表3：全世界主要股指估值日报 + 纳斯达克100与标普500深度估值表"""
     session_tag = "早报" if today.hour < 12 else "收盘"
@@ -698,14 +720,6 @@ def generate_global_valuation_report(today):
     dj_map, pe_bands = fetch_danjuan_valuations()
     us_10y = fetch_us_10y_yield()
 
-    spot_chg_map = {}
-    try:
-        df_spot = ak.index_global_spot_em()
-        for _, row in df_spot.iterrows():
-            spot_chg_map[row['名称']] = float(row['涨跌幅'])
-    except Exception as e:
-        print(f"获取东财全球指数实时涨跌幅失败: {e}")
-
     need_etfs = [spec[4] for spec in GLOBAL_INDICES_SPEC if spec[3] is None and spec[4]]
     etf_pe_map = fetch_yahoo_etf_pes(need_etfs)
 
@@ -713,20 +727,23 @@ def generate_global_valuation_report(today):
         label, source, code, dj_code, etf_sym = spec
         price, chg, pos_5y, trade_date = None, None, None, ''
         try:
-            if source == 'us_sina':
+            if source == 'yahoo':
+                price, chg, pos_5y, trade_date = fetch_yahoo_index_history(code)
+            elif source == 'zh_sina':
+                fetch_zh = getattr(ak, 'index_zh_daily_sina', None) or getattr(ak, 'stock_zh_index_daily')
+                df = fetch_zh(symbol=code)
+                price = float(df['close'].iloc[-1])
+                prev = float(df['close'].iloc[-2])
+                chg = (price - prev) / prev * 100
+                pos_5y = calc_pos_5y(df['close'])
+                trade_date = str(df['date'].iloc[-1])
+            elif source == 'us_sina':
                 df = ak.index_us_daily_sina(symbol=code)
                 price = float(df['close'].iloc[-1])
                 prev = float(df['close'].iloc[-2])
                 chg = (price - prev) / prev * 100
                 pos_5y = calc_pos_5y(df['close'])
                 trade_date = str(df['date'].iloc[-1])
-            else:
-                df = ak.index_global_hist_em(symbol=code)
-                price = float(df['最新价'].iloc[-1])
-                prev = float(df['最新价'].iloc[-2])
-                chg = spot_chg_map.get(code, (price - prev) / prev * 100)
-                pos_5y = calc_pos_5y(df['最新价'])
-                trade_date = str(df['日期'].iloc[-1])
         except Exception as e:
             print(f"抓取全球指数 {label} ({code}) 失败: {e}")
 
@@ -756,7 +773,7 @@ def generate_global_valuation_report(today):
             'has_index_pe': bool(dj and dj.get('pe')),
         }
 
-    # ak.index_us_daily_sina 内部依赖 py_mini_racer (V8 引擎)，多线程并发易触发段错误，这里按序拉取即可(仅约3秒)
+    # 按序拉取全部全球指数 (Yahoo v8 + 新浪日线，总耗时约 3~4 秒且无并发风险)
     items = [fetch_item(spec) for spec in GLOBAL_INDICES_SPEC]
 
     valid_chg = [x for x in items if x['chg'] is not None]
@@ -867,21 +884,23 @@ NEWS_NOISE_RE = re.compile(
 # 海外央行利率、通胀、贸易管制与影响全球股市定价的政策
 INTL_MARKET_POLICY_RE = re.compile(
     r'美联储|鲍威尔|哈马克|威廉姆斯|沃勒|古尔斯比|卡什卡利|FOMC|利率决议|点阵图|缩表|加息|降息|'
-    r'欧央行|日本央行|日央行|英国央行|瑞士央行|强美元|弱美元|美元流动性|美债收益率|美债|'
+    r'欧央行|拉加德|日本央行|日央行|植田和男|英国央行|贝利|瑞士央行|强美元|弱美元|美元流动性|美债收益率|美债|'
     r'关税|出口管制|芯片限制|贸易战|贸易协议|制裁|财政刺激|债务上限|白宫|特朗普.*(?:关税|贸易|美联储|加息|降息)|'
-    r'通胀|PCE|非农|(?:美国|日本|欧元区|欧洲|中国)(?:CPI|PPI|GDP|失业率|经济)'
+    r'通胀|PCE|非农|(?:美国|日本|欧元区|欧洲)(?:CPI|PPI|GDP|失业率|经济)'
 )
 # 国内直接影响 A股/港股走势的金融监管、货币与财政产业政策
 DOMESTIC_MARKET_POLICY_RE = re.compile(
-    r'人民银行|中国央行|央行.*(?:降|利率|货币|流动性|再贷款)|降准|LPR|MLF|逆回购|再贷款|互换便利|'
-    r'证监会|金监总局|中长期资金|长线资金|资本市场|并购重组|市值管理|退市|分红新规|IPO节奏|'
+    r'人民银行|中国央行|央行.*(?:降|利率|货币|流动性|再贷款)|降准|LPR|MLF|逆回购|再贷款|互换便利|人民币.*(?:中间价|汇率)|'
+    r'证监会|金监总局|中长期资金|长线资金|资本市场|稳市场|并购重组|市值管理|退市|分红新规|IPO节奏|'
     r'财政部|国家发改委|发改委|工信部|商务部|国常会|政治局.*经济|中央经济工作会议|特别国债|化债|赤字|稳增长|促消费|以旧换新|房地产.*(?:政策|金融)|专项债|'
     r'中加经济财金|本币使用|出口管制.*(?:中方|商务部|外交部)'
 )
 # 市场资金面与核心主线风向
 MARKET_FLOW_RE = re.compile(
-    r'宽基ETF|ETF|成交额|放量|沪深300|创业板指|科创50|恒指|恒科指|纳指|标普|芯片|半导体|台积电|英伟达|AI|国债|原油|黄金|瑞银|高盛|大摩|摩根大通|德银|中国股票'
+    r'宽基ETF|ETF|成交额|放量|沪深300|创业板指|科创50|恒指|恒科指|纳指|标普|芯片|半导体|台积电|英伟达|AI|国债|原油|黄金|瑞银|高盛|大摩|摩根大通|德银|中金|中国股票'
 )
+
+WSCN_API_HOSTS = ['api-one-wscn.awtmt.com', 'api-one.wallstcn.com']
 
 def _clean_news_text(text, max_len=90):
     """清理新闻文本中的冗余前缀与空白，并安全裁剪长度"""
@@ -906,10 +925,11 @@ def _is_similar(clean, seen_texts):
             return True
     return False
 
-def _dedup_append(bucket, text, seen_texts, limit):
-    """去重与降噪添加条目"""
+def _dedup_append(bucket, item, seen_texts, limit):
+    """去重与降噪添加条目，保留 (文本, 详情超链接)"""
     if len(bucket) >= limit:
         return
+    text, url = item if isinstance(item, tuple) else (item, '')
     clean = _clean_news_text(text)
     if not clean or len(clean) < 10 or NEWS_NOISE_RE.search(clean):
         return
@@ -917,7 +937,19 @@ def _dedup_append(bucket, text, seen_texts, limit):
     if not norm or _is_similar(clean, seen_texts):
         return
     seen_texts.append(norm)
-    bucket.append(clean)
+    clean_url = str(url or '').strip()
+    if not clean_url.startswith(('http://', 'https://')):
+        clean_url = ''
+    bucket.append((clean, clean_url))
+
+def _format_news_bullet(item):
+    """渲染单条新闻，如有原文链接则附加可点击的 [详情] 超链接"""
+    text, url = item if isinstance(item, tuple) else (item, '')
+    safe_text = html.escape(text, quote=False)
+    if url:
+        safe_url = html.escape(url, quote=True)
+        return f"• {safe_text} <a href='{safe_url}'>[详情]</a>\n"
+    return f"• {safe_text}\n"
 
 def fetch_cctv_policy_headlines(today):
     """仅从《新闻联播》筛选直接涉及经济/金融/财政/资本市场政策的要闻"""
@@ -927,20 +959,20 @@ def fetch_cctv_policy_headlines(today):
         try:
             df = ak.alternative_news_cctv(date=d_str)
             if df is not None and not df.empty:
-                hits = [str(t) for t in df['title'].tolist() if t and econ_kw.search(str(t)) and not NEWS_NOISE_RE.search(str(t))]
+                hits = [(str(t), '') for t in df['title'].tolist() if t and econ_kw.search(str(t)) and not NEWS_NOISE_RE.search(str(t))]
                 return d_str, hits
         except Exception:
             continue
     return None, []
 
 def fetch_cjzc_sections():
-    """拉取东方财富《财经早餐》每日精选与环球市场要闻"""
+    """拉取东方财富《财经早餐》每日精选与环球市场要闻 (附带原文链接)"""
     sections = {'每日精选': [], '环球市场': []}
     try:
         df = ak.stock_news_cjzc_em()
         if df is None or df.empty:
             return sections
-        url = df.iloc[0]['链接']
+        url = str(df.iloc[0]['链接'] or '')
         res = requests.get(url, headers={'User-Agent': HEADERS['User-Agent']}, timeout=8)
         soup = bs4.BeautifulSoup(res.content.decode('utf-8', errors='ignore'), 'html.parser')
         body = soup.find('div', id='ContentBody') or soup.find('div', class_='txtinfos')
@@ -961,46 +993,54 @@ def fetch_cjzc_sections():
                     buf_title = txt.rstrip('：:')
                 else:
                     merged = f"{buf_title}：{txt}" if buf_title else txt
-                    sections[cur_sec].append(merged)
+                    sections[cur_sec].append((merged, url))
                     buf_title = ''
     except Exception as e:
         print(f"抓取东方财富财经早餐失败: {e}")
     return sections
 
-def fetch_wscn_policy_feeds():
-    """拉取华尔街见闻全球头条及美股/A股/全球频道快讯"""
-    articles, lives = [], []
+def _wscn_get_json(path):
+    """请求华尔街见闻 API，优先使用现用域名 api-one-wscn.awtmt.com 并支持域名回退"""
     headers = {'User-Agent': HEADERS['User-Agent']}
+    last_err = None
+    for host in WSCN_API_HOSTS:
+        try:
+            r = requests.get(f'https://{host}{path}', headers=headers, timeout=8)
+            r.raise_for_status()
+            return r.json()
+        except Exception as e:
+            last_err = e
+    raise last_err
+
+def fetch_wscn_policy_feeds():
+    """拉取华尔街见闻全球头条及美股/A股/全球频道快讯 (附带原文超链接)"""
+    articles, lives = [], []
     try:
-        r1 = requests.get(
-            'https://api-one.wallstcn.com/apiv1/content/fabricate-articles?channel=global&limit=35',
-            headers=headers, timeout=8
-        ).json()
+        r1 = _wscn_get_json('/apiv1/content/fabricate-articles?channel=global&limit=35')
         for it in r1.get('data', {}).get('items', []):
             res_obj = it.get('resource') or {}
             title = it.get('title') or res_obj.get('title', '')
+            uri = it.get('uri') or res_obj.get('uri', '')
             if title:
-                articles.append(title)
+                articles.append((title, uri))
     except Exception as e:
         print(f"抓取华尔街见闻全球头条失败: {e}")
 
     for ch in ['global-channel', 'us-stock-channel', 'a-stock-channel']:
         try:
-            r2 = requests.get(
-                f'https://api-one.wallstcn.com/apiv1/content/lives?channel={ch}&limit=60',
-                headers=headers, timeout=8
-            ).json()
+            r2 = _wscn_get_json(f'/apiv1/content/lives?channel={ch}&limit=60')
             for it in r2.get('data', {}).get('items', []):
                 score = it.get('score', 1)
                 txt = (it.get('title') or it.get('content_text') or '').strip()
+                uri = it.get('uri') or (f"https://wallstreetcn.com/livenews/{it['id']}" if it.get('id') else '')
                 if txt and not txt.startswith('提醒：'):
-                    lives.append((score, txt))
+                    lives.append((score, txt, uri))
         except Exception as e:
             print(f"抓取华尔街见闻 {ch} 失败: {e}")
     return articles, lives
 
 def generate_macro_news_report(today):
-    """生成独立报表4：国内外偏股市政策与宏观风向日报"""
+    """生成独立报表4：国内外偏股市政策与宏观风向日报 (附带详情超链接)"""
     session_tag = "早报" if today.hour < 12 else "收盘"
     print("正在汇聚国内外偏股市核心政策与宏观风向...")
 
@@ -1008,11 +1048,11 @@ def generate_macro_news_report(today):
     cjzc_sections = fetch_cjzc_sections()
     wscn_articles, wscn_lives = fetch_wscn_policy_feeds()
 
-    em_titles = []
+    em_items = []
     try:
         df_em = ak.stock_news_global_em()
         if df_em is not None and not df_em.empty:
-            em_titles = [str(r['标题']) for _, r in df_em.head(150).iterrows()]
+            em_items = [(str(r['标题']), str(r.get('链接', '') or '')) for _, r in df_em.head(150).iterrows()]
     except Exception as e:
         print(f"获取东财全球财经快讯失败: {e}")
 
@@ -1020,13 +1060,13 @@ def generate_macro_news_report(today):
     try:
         df_cls = ak.stock_news_global_cls(symbol='重点')
         if df_cls is not None and not df_cls.empty:
-            cls_items = [str(r['标题'] or r['内容']) for _, r in df_cls.iterrows()]
+            cls_items = [(str(r['标题'] or r['内容']), '') for _, r in df_cls.iterrows()]
     except Exception as e:
         print(f"获取财联社重点快讯失败: {e}")
 
-    sorted_lives = [txt for _, txt in sorted(wscn_lives, key=lambda x: -x[0])]
-    red_lives = [txt for sc, txt in sorted(wscn_lives, key=lambda x: -x[0]) if sc >= 2]
-    all_pool = wscn_articles + sorted_lives + em_titles + cjzc_sections.get('每日精选', []) + cjzc_sections.get('环球市场', [])
+    sorted_lives = [(txt, uri) for _, txt, uri in sorted(wscn_lives, key=lambda x: -x[0])]
+    red_lives = [(txt, uri) for sc, txt, uri in sorted(wscn_lives, key=lambda x: -x[0]) if sc >= 2]
+    all_pool = wscn_articles + sorted_lives + em_items + cjzc_sections.get('每日精选', []) + cjzc_sections.get('环球市场', [])
 
     overseas_policy = []
     domestic_policy = []
@@ -1034,19 +1074,19 @@ def generate_macro_news_report(today):
     seen = []
 
     # 1. 海外货币利率、通胀与贸易政策 (美联储、欧日央行、关税/出口管制)
-    for t in all_pool:
-        if INTL_MARKET_POLICY_RE.search(t):
-            _dedup_append(overseas_policy, t, seen, 6)
+    for item in all_pool:
+        if INTL_MARKET_POLICY_RE.search(item[0]):
+            _dedup_append(overseas_policy, item, seen, 6)
 
     # 2. 国内金融监管、货币与财政产业政策 (央行、证监会、财政部、发改委、资本市场改革)
-    for t in cjzc_sections.get('每日精选', []) + wscn_articles + sorted_lives + em_titles + cctv_econ:
-        if DOMESTIC_MARKET_POLICY_RE.search(t):
-            _dedup_append(domestic_policy, t, seen, 6)
+    for item in cjzc_sections.get('每日精选', []) + wscn_articles + sorted_lives + em_items + cctv_econ:
+        if DOMESTIC_MARKET_POLICY_RE.search(item[0]):
+            _dedup_append(domestic_policy, item, seen, 6)
 
     # 3. 市场资金面与主线风向 (ETF放量、大行定价判断、AI/半导体/债市大宗)
-    for t in cls_items + red_lives + wscn_articles + cjzc_sections.get('每日精选', []):
-        if MARKET_FLOW_RE.search(t) and not any(k in t for k in ['习近平', '李强', '马斯克', '三星']):
-            _dedup_append(market_focus, t, seen, 5)
+    for item in cls_items + red_lives + wscn_articles + cjzc_sections.get('每日精选', []):
+        if MARKET_FLOW_RE.search(item[0]) and not any(k in item[0] for k in ['习近平', '李强', '马斯克', '三星']):
+            _dedup_append(market_focus, item, seen, 5)
 
     msg = f"<b>📰 国内外股市政策与宏观风向日报 ({today.strftime('%m/%d')} {session_tag})</b>\n"
     msg += "━━━━━━━━━━━━━━━━━━━━━\n\n"
@@ -1054,52 +1094,74 @@ def generate_macro_news_report(today):
     msg += "<b>🇺🇸 【海外央行利率与宏观政策】</b>\n"
     if overseas_policy:
         for item in overseas_policy:
-            msg += f"• {html.escape(item, quote=False)}\n"
+            msg += _format_news_bullet(item)
     else:
         msg += "• 暂无最新美联储/海外央行重磅政策动态。\n"
 
     msg += "\n<b>🇨🇳 【国内金融监管与宏观政策】</b>\n"
     if domestic_policy:
         for item in domestic_policy:
-            msg += f"• {html.escape(item, quote=False)}\n"
+            msg += _format_news_bullet(item)
     else:
         msg += "• 暂无最新国内金融监管与宏观重磅政策。\n"
 
     msg += "\n<b>💹 【市场资金面与主线风向】</b>\n"
     if market_focus:
         for item in market_focus:
-            msg += f"• {html.escape(item, quote=False)}\n"
+            msg += _format_news_bullet(item)
     else:
         msg += "• 暂无最新资金面重大焦点。\n"
 
     cctv_tag = f"新闻联播财经({cctv_date[4:6]}/{cctv_date[6:]})、" if (cctv_date and cctv_econ) else ""
-    msg += f"\n<i>注：聚焦左右股市走向的货币/财政/监管政策与资金风向（汇聚自华尔街见闻、东财全球快讯/财经早餐、财联社及{cctv_tag}已过滤非市场信息）。</i>"
+    msg += f"\n<i>注：点击每条末尾 [详情] 可直达原文查看完整内容（汇聚自华尔街见闻、东财全球快讯/财经早餐、财联社及{cctv_tag}已过滤非市场信息）。</i>"
     return msg
 
 # ==================== Telegram 发送辅助 ====================
 
+def split_telegram_html(text, max_len=3800):
+    """HTML 标签感知的安全分片器：防止长消息切分截断 <pre>/<i>/<b> 导致 Telegram 报 400"""
+    if len(text) <= max_len:
+        return [text]
+
+    tag_re = re.compile(r'<(/?)(pre|i|b|code|blockquote)\b[^>]*>', re.IGNORECASE)
+    chunks = []
+    current_chunk = ""
+    open_tags = []
+
+    for line in text.splitlines(keepends=True):
+        close_overhead = sum(len(t) + 3 for t in open_tags)
+        is_closing_only = line.strip().startswith('</')
+        if current_chunk and not is_closing_only and (len(current_chunk) + len(line) + close_overhead > max_len):
+            closing_str = ''.join(f'</{t}>' for t in reversed(open_tags))
+            chunks.append(current_chunk + closing_str)
+            reopen_str = ''.join(f'<{t}>\n' if t == 'pre' else f'<{t}>' for t in open_tags)
+            current_chunk = reopen_str + line
+        else:
+            current_chunk += line
+
+        for m in tag_re.finditer(line):
+            is_close, tag = bool(m.group(1)), m.group(2).lower()
+            if not is_close:
+                open_tags.append(tag)
+            else:
+                for idx in range(len(open_tags) - 1, -1, -1):
+                    if open_tags[idx] == tag:
+                        open_tags.pop(idx)
+                        break
+
+    if current_chunk.strip():
+        closing_str = ''.join(f'</{t}>' for t in reversed(open_tags))
+        chunks.append(current_chunk + closing_str)
+    return chunks
+
 def send_telegram_message(text):
-    """发送消息到 Telegram，超长消息自动切分避免 400 错误"""
+    """发送消息到 Telegram，超长消息自动做 HTML 安全切分避免 400 错误"""
     if not TG_BOT_TOKEN or not TG_CHAT_ID or not text:
         print("未配置 TG_BOT_TOKEN 或 TG_CHAT_ID，跳过推送。")
         return
 
     url = f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage"
-
-    # Telegram 单条消息上限为 4096 字符，安全切分阈值设为 3900
-    if len(text) <= 3900:
-        chunks = [text]
-    else:
-        chunks = []
-        current_chunk = ""
-        for line in text.splitlines(keepends=True):
-            if len(current_chunk) + len(line) > 3900:
-                chunks.append(current_chunk)
-                current_chunk = line
-            else:
-                current_chunk += line
-        if current_chunk:
-            chunks.append(current_chunk)
+    chunks = split_telegram_html(text, max_len=3800)
 
     for i, chunk in enumerate(chunks, 1):
         try:
