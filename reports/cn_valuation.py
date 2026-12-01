@@ -4,16 +4,28 @@ import re
 
 import akshare as ak
 
-from stock_robot.config import CN_BROAD_SPECS, CN_INDUSTRY_SPECS
-from stock_robot.data_sources import (
+from reports.common import (
+    create_bar,
     fetch_danjuan_index_map,
     fetch_sina_realtime_quotes,
-)
-from stock_robot.utils import (
-    create_bar,
     get_session_tag,
     get_valuation_status,
 )
+
+# (展示名称, 新浪实时代码, 蛋卷估值代码)
+CN_BROAD_SPECS = [
+    ("沪深300 (白马蓝筹)", "sh000300", "SH000300"),
+    ("创业板指 (科技成长)", "sz399006", "SZ399006"),
+    ("中证500 (中小盘)", "sh000905", "SH000905"),
+    ("中证1000 (微盘代表)", "sh000852", "SH000852"),
+]
+
+CN_INDUSTRY_SPECS = [
+    ("中证白酒 (消费核心)", "sz399997", "SZ399997"),
+    ("全指信息 (芯片硬科技)", "sh000993", "SH000993"),
+    ("科创50 (半导体科创)", "sh000688", "SH000688"),
+    ("恒生科技 (港股互联)", "rt_hkHSTECH", "HKHSTECH"),
+]
 
 
 def fetch_single_index(name, sina_code, dj_code, dj_map, rt_quotes):

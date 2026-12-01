@@ -6,9 +6,7 @@ on:
     paths-ignore:
       - 'README.md'
       - '.gitignore'
-      - 'data/qdii_cache.json'
-      - 'deploy/**'
-      - 'tests/**'
+      - 'qdii_cache.json'
   # 改由家里 Ubuntu Server (homeserver) 的 crontab 准时调用 workflow_dispatch 触发，避免 GitHub 原生 schedule 队列延迟与重复推送
   # schedule:
   #   - cron: '45 23 * * 0-4'
@@ -51,6 +49,6 @@ jobs:
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
-          git add data/qdii_cache.json
+          git add qdii_cache.json
           git diff --staged --quiet || (git commit -m "Auto-update QDII cache [skip ci]" && git push)
         continue-on-error: true

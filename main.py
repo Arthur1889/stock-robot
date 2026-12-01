@@ -3,16 +3,17 @@
 import argparse
 import os
 
-from stock_robot.config import QDII_CACHE_FILE
-from stock_robot.data_sources import fetch_danjuan_index_map
-from stock_robot.notifier import send_telegram_message
-from stock_robot.reports import (
-    generate_global_valuation_report,
-    generate_macro_news_report,
-    generate_qdii_report,
-    generate_valuation_report,
+from reports.cn_valuation import generate_valuation_report
+from reports.common import (
+    QDII_CACHE_FILE,
+    fetch_danjuan_index_map,
+    get_beijing_time,
+    is_trading_day,
+    send_telegram_message,
 )
-from stock_robot.utils import get_beijing_time, is_trading_day
+from reports.global_valuation import generate_global_valuation_report
+from reports.macro_news import generate_macro_news_report
+from reports.qdii_nasdaq import generate_qdii_report
 
 
 def parse_args():

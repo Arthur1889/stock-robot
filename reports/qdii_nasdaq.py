@@ -14,8 +14,21 @@ import bs4
 import pypdf
 import requests
 
-from stock_robot.config import FIRM_MAP, HEADERS, QDII_CACHE_FILE
-from stock_robot.utils import get_beijing_time, get_session_tag, pad_to
+from reports.common import (
+    HEADERS,
+    QDII_CACHE_FILE,
+    get_beijing_time,
+    get_session_tag,
+    pad_to,
+)
+
+FIRM_MAP = {
+    "大成": "大成", "华夏": "华夏", "博时": "博时", "南方": "南方",
+    "嘉实": "嘉实", "天弘": "天弘", "汇添富": "汇添富", "摩根": "摩根",
+    "万家": "万家", "华泰柏瑞": "华泰", "招商": "招商", "宝盈": "宝盈",
+    "华安": "华安", "国泰": "国泰", "易方达": "易方达", "广发": "广发",
+    "建信": "建信", "富国": "富国", "景顺": "景顺",
+}
 
 
 def is_c_class(name):

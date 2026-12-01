@@ -3,16 +3,34 @@
 import akshare as ak
 import pandas as pd
 
-from stock_robot.config import GLOBAL_INDICES_SPEC
-from stock_robot.data_sources import (
+from reports.common import (
+    calc_pos_5y,
     fetch_danjuan_index_map,
     fetch_danjuan_pe_bands,
     fetch_sina_realtime_quotes,
     fetch_us_10y_yield,
     fetch_yahoo_etf_pes,
     fetch_yahoo_index_history,
+    get_session_tag,
+    get_status_emoji,
+    pad_to,
 )
-from stock_robot.utils import calc_pos_5y, get_session_tag, get_status_emoji, pad_to
+
+# (显示简称, 行情源, 代码, 蛋卷估值代码, Yahoo参考ETF代码)
+GLOBAL_INDICES_SPEC = [
+    ("纳指100", "yahoo", "^NDX", "NDX", "QQQ"),
+    ("标普500", "yahoo", "^GSPC", "SP500", "SPY"),
+    ("道琼斯", "yahoo", "^DJI", None, "DIA"),
+    ("德国DAX", "yahoo", "^GDAXI", "GDAXI", "EWG"),
+    ("英国富时", "yahoo", "^FTSE", None, "EWU"),
+    ("法国CAC", "yahoo", "^FCHI", None, "EWQ"),
+    ("欧洲50", "yahoo", "^STOXX50E", None, "FEZ"),
+    ("日经225", "yahoo", "^N225", None, "EWJ"),
+    ("印度孟买", "yahoo", "^BSESN", "935600", "INDA"),
+    ("韩国综合", "yahoo", "^KS11", None, "EWY"),
+    ("恒生指数", "yahoo", "^HSI", "HKHSI", None),
+    ("沪深300", "zh_sina", "sh000300", "SH000300", None),
+]
 
 
 def generate_global_valuation_report(today, dj_map=None):

@@ -8,15 +8,33 @@ import akshare as ak
 import bs4
 import requests
 
-from stock_robot.config import (
-    DOMESTIC_MARKET_POLICY_RE,
-    HEADERS,
-    INTL_MARKET_POLICY_RE,
-    MARKET_FLOW_RE,
-    NEWS_NOISE_RE,
-    WSCN_API_HOSTS,
+from reports.common import HEADERS, get_session_tag
+
+WSCN_API_HOSTS = ["api-one-wscn.awtmt.com", "api-one.wallstcn.com"]
+
+NEWS_NOISE_RE = re.compile(
+    r"见闻历|神历|会员|课程|优惠|点击|风险提示|快评|专题片|今晚播出|致信祝贺|复信|贺电|友谊|文艺|联欢|天气预报|"
+    r"文化情缘|的来信|结束出访|回到北京|抵达.*出席|宣讲团|防长|国防部长|召回|爱泼斯坦|甲醛|烹饪协会|"
+    r"13F|段永平|捐股|AI央行|知乎|声网|短剧|整点回顾|盘中涨超|临停"
 )
-from stock_robot.utils import get_session_tag
+
+INTL_MARKET_POLICY_RE = re.compile(
+    r"美联储|鲍威尔|哈马克|威廉姆斯|沃勒|古尔斯比|卡什卡利|FOMC|利率决议|点阵图|缩表|加息|降息|"
+    r"欧央行|拉加德|日本央行|日央行|植田和男|英国央行|贝利|瑞士央行|强美元|弱美元|美元流动性|美债收益率|美债|"
+    r"关税|出口管制|芯片限制|贸易战|贸易协议|制裁|财政刺激|债务上限|白宫|特朗普.*(?:关税|贸易|美联储|加息|降息)|"
+    r"通胀|PCE|非农|(?:美国|日本|欧元区|欧洲)(?:CPI|PPI|GDP|失业率|经济)"
+)
+
+DOMESTIC_MARKET_POLICY_RE = re.compile(
+    r"人民银行|中国央行|央行.*(?:降|利率|货币|流动性|再贷款)|降准|LPR|MLF|逆回购|再贷款|互换便利|人民币.*(?:中间价|汇率)|"
+    r"证监会|金监总局|中长期资金|长线资金|资本市场|稳市场|并购重组|市值管理|退市|分红新规|IPO节奏|"
+    r"财政部|国家发改委|发改委|工信部|商务部|国常会|政治局.*经济|中央经济工作会议|特别国债|化债|赤字|稳增长|促消费|以旧换新|房地产.*(?:政策|金融)|专项债|"
+    r"中加经济财金|本币使用|出口管制.*(?:中方|商务部|外交部)"
+)
+
+MARKET_FLOW_RE = re.compile(
+    r"宽基ETF|ETF|成交额|放量|沪深300|创业板指|科创50|恒指|恒科指|纳指|标普|芯片|半导体|台积电|英伟达|AI|国债|原油|黄金|瑞银|高盛|大摩|摩根大通|德银|中金|中国股票"
+)
 
 
 def clean_news_text(text, max_len=90):
