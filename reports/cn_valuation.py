@@ -1,16 +1,22 @@
-"""报表 1：A股/港股核心指数估值日报（蛋卷 10 年真实 PE/PB 分位 + 新浪实时行情）。"""
+"""报表 1：A股/港股核心指数估值日报（银行螺丝钉每日估值首句 + 蛋卷 10 年真实 PE/PB 分位 + 新浪实时行情）。"""
 
+import html
 import re
 
 import akshare as ak
+import bs4
+import requests
 
 from reports.common import (
+    HEADERS,
     create_bar,
     fetch_danjuan_index_map,
     fetch_sina_realtime_quotes,
     get_session_tag,
     get_valuation_status,
 )
+
+LUOSIDING_MEDIA_URL = "https://www.sina.cn/media/5546795997"
 
 # (展示名称, 新浪实时代码, 蛋卷估值代码)
 CN_BROAD_SPECS = [
@@ -26,6 +32,87 @@ CN_INDUSTRY_SPECS = [
     ("科创50 (半导体科创)", "sh000688", "SH000688"),
     ("恒生科技 (港股互联)", "rt_hkHSTECH", "HKHSTECH"),
 ]
+
+
+def extract_luosiding_lead(body):
+    """提取银行螺丝钉每日估值正文首句（优先完整包含大盘星级结论）。"""
+    text = re.sub(r"[\u200b\s]+", " ", str(body or "")).strip()
+    text = re.sub(r"^\d+[.、]\s*", "", text)
+    if not text:
+        return ""
+
+    sentences = [s.strip() for s in re.split(r"(?<=[。！？!?])\s*", text) if s.strip()]
+    if not sentences:
+        return text[:100]
+
+    picked = []
+    for sent in sentences[:3]:
+        picked.append(sent)
+        if re.search(r"\d(?:\.\d+)?星", sent):
+            return "".join(picked)
+        if sum(len(x) for x in picked) >= 90:
+            break
+    return sentences[0]
+
+
+def fetch_luosiding_daily():
+    """从新浪公开主页获取银行螺丝钉最新一期每日指数估值链接与首句。"""
+    try:
+        res = requests.get(
+            LUOSIDING_MEDIA_URL,
+            headers={"User-Agent": HEADERS["User-Agent"]},
+            timeout=10,
+        )
+        res.raise_for_status()
+        soup = bs4.BeautifulSoup(
+            res.content.decode("utf-8", errors="ignore"), "html.parser"
+        )
+
+        candidates = []
+        for card in soup.select("a.post-link"):
+            href = card.get("href", "").strip()
+            if not href:
+                continue
+            text_el = card.select_one(".post-text")
+            post_text = (
+                text_el.get_text(" ", strip=True)
+                if text_el
+                else card.get_text(" ", strip=True)
+            )
+            m_head = re.search(
+                r"[\[［](\d{1,2}月\d{1,2}日)[\]］]\s*(?:第(\d+)期)?\s*指数估值(?:数据)?\s*(.*)",
+                post_text,
+                re.DOTALL,
+            )
+            if not m_head:
+                continue
+
+            time_el = card.select_one(".time")
+            time_txt = time_el.get_text(" ", strip=True) if time_el else card.get_text(" ", strip=True)
+            m_time = re.search(r"(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})", time_txt)
+            pub_time = m_time.group(1) if m_time else ""
+
+            url = f"https://www.sina.cn{href}" if href.startswith("/") else href
+            lead = extract_luosiding_lead(m_head.group(3))
+            if lead:
+                candidates.append(
+                    {
+                        "pub_time": pub_time,
+                        "date_label": m_head.group(1),
+                        "issue": m_head.group(2) or "",
+                        "url": url,
+                        "lead": lead,
+                    }
+                )
+
+        if candidates:
+            candidates.sort(key=lambda x: x["pub_time"], reverse=True)
+            latest = candidates[0]
+            print(f"已获取银行螺丝钉每日估值 ({latest['date_label']}): {latest['lead']}")
+            return latest
+    except Exception as e:
+        print(f"获取银行螺丝钉每日估值失败: {e}")
+    return None
 
 
 def fetch_single_index(name, sina_code, dj_code, dj_map, rt_quotes):
@@ -178,6 +265,7 @@ def generate_valuation_report(today, dj_map=None):
 
     all_sina_codes = [s[1] for s in CN_BROAD_SPECS + CN_INDUSTRY_SPECS]
     rt_quotes = fetch_sina_realtime_quotes(all_sina_codes)
+    luosiding = fetch_luosiding_daily()
 
     broad_results, broad_items = [], []
     for name, s_code, d_code in CN_BROAD_SPECS:
@@ -205,16 +293,33 @@ def generate_valuation_report(today, dj_map=None):
     msg = f"<b>📅 A股/港股核心指数估值日报 ({today.strftime('%m/%d')} {session_tag})</b>\n"
     msg += "━━━━━━━━━━━━━━━━━━━━━\n\n"
 
+    if luosiding and luosiding.get("lead"):
+        safe_lead = html.escape(luosiding["lead"], quote=False)
+        safe_url = html.escape(luosiding["url"], quote=True)
+        issue_part = f" 第{luosiding['issue']}期" if luosiding.get("issue") else ""
+        msg += f"⭐ <b>{safe_lead}</b>\n"
+        msg += (
+            f"<i>—— 银行螺丝钉 {luosiding['date_label']}{issue_part}指数估值</i> "
+            f"<a href='{safe_url}'>[原文]</a>\n\n"
+            "━━━━━━━━━━━━━━━━━━━━━\n\n"
+        )
+
     if daily_summary:
         msg += daily_summary + "\n━━━━━━━━━━━━━━━━━━━━━\n\n"
 
     msg += "<b>【宽基指数】</b>\n" + "\n".join(broad_results)
     msg += "\n<b>【重点行业】</b>\n" + "\n".join(industry_results)
 
+    lsd_url = luosiding["url"] if luosiding else LUOSIDING_MEDIA_URL
+    lsd_label = (
+        f"【银行螺丝钉】{luosiding['date_label']}估值日报"
+        if luosiding and luosiding.get("date_label")
+        else "【银行螺丝钉】每日估值"
+    )
     msg += "\n<b>🔗 数据详查</b>\n"
     msg += (
-        "👉 <a href='https://danjuanfunds.com/djmodule/value-center'>点击进入【蛋卷】指数估值中心</a>"
-        " ｜ <a href='https://mp.weixin.qq.com/s/p0eMEsEuUkl57A2ali-dNg'>【韭圈儿】日报</a>\n"
+        "👉 <a href='https://danjuanfunds.com/djmodule/value-center'>【蛋卷】指数估值中心</a>"
+        f" ｜ <a href='{html.escape(lsd_url, quote=True)}'>{html.escape(lsd_label, quote=False)}</a>\n"
     )
     msg += (
         f"\n<i>注：点位/涨跌采自新浪实时行情（截至 {price_date_str}）；"
