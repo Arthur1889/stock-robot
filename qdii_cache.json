@@ -162,13 +162,13 @@
   },
   "030911": {
     "name": "华安纳斯达克100ETF联接(QDII)T",
-    "agency": "",
-    "direct": "开放申购",
+    "agency": "暂停申购",
+    "direct": "暂停申购",
     "buy_fee": "0.00%",
     "op_fee": "0.56%/年"
   },
   "030959": {
-    "name": "广发纳斯达克100ETF联接人民币(QDII)T",
+    "name": "广发纳指100ETF联接(QDII)人民币T",
     "agency": "暂停申购",
     "direct": "暂停申购",
     "buy_fee": "0.00%",
@@ -225,13 +225,13 @@
   },
   "161130": {
     "name": "易方达纳斯达克100ETF联接(QDII-LOF)A(人民币)",
-    "agency": "未知",
+    "agency": "暂停申购",
     "direct": "暂停申购",
-    "buy_fee": "0.00%",
+    "buy_fee": "0.12%",
     "op_fee": "0.60%/年"
   },
   "270042": {
-    "name": "广发纳斯达克100ETF联接人民币(QDII)A",
+    "name": "广发纳指100ETF联接人民币(QDII)A",
     "agency": "限额5元/天",
     "direct": "开放申购",
     "buy_fee": "0.13%",
